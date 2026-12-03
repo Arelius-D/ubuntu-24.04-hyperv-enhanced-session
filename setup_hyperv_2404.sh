@@ -6,6 +6,24 @@ if [ "$EUID" -ne 0 ]; then
 fi
 
 CURRENT_USER=${SUDO_USER:-$USER}
+CURRENT_HOME=$(getent passwd "$CURRENT_USER" | cut -d: -f6)
+CURRENT_HOME=${CURRENT_HOME:-/home/$CURRENT_USER}
+
+run_as_current_user() {
+    local uid runtime_dir
+    local -a env_args
+
+    uid=$(id -u "$CURRENT_USER")
+    runtime_dir=/run/user/$uid
+    env_args=(HOME="$CURRENT_HOME" XDG_RUNTIME_DIR="$runtime_dir")
+
+    if [ -S "$runtime_dir/bus" ]; then
+        env_args+=(DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime_dir/bus")
+    fi
+
+    sudo -u "$CURRENT_USER" env "${env_args[@]}" "$@"
+}
+
 if pgrep -u "$CURRENT_USER" -x "xrdp-chansrv" > /dev/null; then
     echo "ABORT: Enhanced Session (XRDP) detected for user: $CURRENT_USER!"
     echo "Your Hyper-V Enhanced Session is already fully functional."
@@ -123,6 +141,93 @@ if [ ! -f "$START_SCRIPT" ] || [ "$(cat "$START_SCRIPT")" != "$EXPECTED_SCRIPT" 
 else
     echo "  -> Startup script verified."
 fi
+
+# GNOME Shell 46 can stall at 1920x1080 while the overview startup animation
+# waits for overview controls. Skip that animation and force one compositor
+# frame if the Shell never presents anything (black screen with only a cursor).
+DOCK_SCHEMA="org.gnome.shell.extensions.dash-to-dock"
+DOCK_KEY="disable-overview-on-startup"
+if run_as_current_user gsettings list-schemas 2>/dev/null | grep -qx "$DOCK_SCHEMA"; then
+    if [ "$(run_as_current_user gsettings get "$DOCK_SCHEMA" "$DOCK_KEY" 2>/dev/null)" != "true" ]; then
+        echo "  -> Disabling GNOME overview startup animation..."
+        run_as_current_user gsettings set "$DOCK_SCHEMA" "$DOCK_KEY" true 2>/dev/null || true
+    fi
+fi
+
+GNOME_EXT_DIR="$CURRENT_HOME/.local/share/gnome-shell/extensions/xrdp-startup-frame@local"
+install -d "$GNOME_EXT_DIR"
+
+cat > "$GNOME_EXT_DIR/metadata.json" <<'JSON'
+{
+  "uuid": "xrdp-startup-frame@local",
+  "name": "XRDP Startup Frame",
+  "description": "Forces the first compositor frame on Xvnc session start.",
+  "shell-version": ["46"],
+  "session-modes": ["user", "unlock-dialog"]
+}
+JSON
+
+cat > "$GNOME_EXT_DIR/extension.js" <<'JS'
+// An Xvnc session can leave the Shell with a mapped stage but zero presented
+// frames. schedule_update_now() forces the first frame; normal scheduling
+// recovers afterwards. Only acts while the frame counter is still 0.
+import GLib from 'gi://GLib';
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+
+const RETRY_MS = [1500, 3000, 6000, 10000, 20000, 30000];
+
+export default class XrdpStartupFrameExtension extends Extension {
+    enable() {
+        this._ids = new Set();
+
+        for (const ms of RETRY_MS) {
+            const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+                this._ids.delete(id);
+                this._kick();
+                return GLib.SOURCE_REMOVE;
+            });
+
+            this._ids.add(id);
+        }
+    }
+
+    disable() {
+        for (const id of this._ids)
+            GLib.source_remove(id);
+
+        this._ids.clear();
+    }
+
+    _kick() {
+        const stage = global.stage;
+
+        if (!stage || stage.get_frame_counter() > 0)
+            return;
+
+        const [view] = stage.peek_stage_views();
+
+        if (view) {
+            log('xrdp-startup-frame: forcing first frame');
+            view.schedule_update_now();
+        }
+    }
+}
+JS
+
+chown -R "$CURRENT_USER": "$GNOME_EXT_DIR"
+
+ENABLED=$(run_as_current_user gsettings get org.gnome.shell enabled-extensions 2>/dev/null || true)
+case "$ENABLED" in
+    *xrdp-startup-frame@local*) ;;
+    '[]'|'@as []'|'') run_as_current_user gsettings set org.gnome.shell enabled-extensions "['xrdp-startup-frame@local']" ;;
+    *) run_as_current_user gsettings set org.gnome.shell enabled-extensions "${ENABLED%]}, 'xrdp-startup-frame@local']" ;;
+esac
+
+if [ "$(run_as_current_user gsettings get org.gnome.shell disable-user-extensions 2>/dev/null)" = "true" ]; then
+    echo "  -> WARNING: user extensions are disabled; the startup fix will not load." >&2
+fi
+
+echo "  -> GNOME startup frame extension installed."
 
 echo "[5/9] Checking PAM configuration..."
 PAM_FILE="/etc/pam.d/xrdp-sesman"
