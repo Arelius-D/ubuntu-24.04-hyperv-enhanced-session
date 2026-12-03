@@ -82,6 +82,15 @@ if grep -q "^\[Xorg\]" "$INI_FILE"; then
     ' "$INI_FILE"
 fi
 
+if getent group ssl-cert >/dev/null 2>&1; then
+    if id -nG xrdp | tr ' ' '\n' | grep -qx ssl-cert; then
+        echo "  -> xrdp already belongs to ssl-cert."
+    else
+        echo "  -> Adding xrdp to ssl-cert group..."
+        usermod -aG ssl-cert xrdp
+    fi
+fi
+
 echo "[3/9] Configuring sesman.ini..."
 SESMAN_FILE="/etc/xrdp/sesman.ini"
 
