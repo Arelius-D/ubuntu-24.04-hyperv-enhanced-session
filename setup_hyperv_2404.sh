@@ -231,9 +231,7 @@ echo "  -> GNOME startup frame extension installed."
 
 echo "[5/9] Checking PAM configuration..."
 PAM_FILE="/etc/pam.d/xrdp-sesman"
-if ! grep -q "auth required pam_env.so readenv=1" "$PAM_FILE"; then
-    echo "  -> Applying PAM fix for keyring..."
-    cat > "$PAM_FILE" <<'EOF'
+EXPECTED_PAM=$(cat <<'EOF'
 #%PAM-1.0
 auth required pam_env.so readenv=1
 auth required pam_env.so readenv=1 envfile=/etc/default/locale
@@ -249,6 +247,11 @@ session optional pam_lastlog.so quiet
 -session optional pam_gnome_keyring.so auto_start
 -session optional pam_kwallet5.so auto_start
 EOF
+)
+
+if [ "$(cat "$PAM_FILE" 2>/dev/null)" != "$EXPECTED_PAM" ]; then
+    echo "  -> Applying PAM fix for keyring..."
+    printf '%s\n' "$EXPECTED_PAM" > "$PAM_FILE"
 else
     echo "  -> PAM configuration verified."
 fi
