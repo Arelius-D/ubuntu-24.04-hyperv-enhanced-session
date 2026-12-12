@@ -1,5 +1,7 @@
 # Ubuntu 24.04 Hyper-V Enhanced Session Setup
 
+> **Archived:** no longer maintained. Written for Ubuntu 24.04 and not tested on 26.04 LTS. The fixes for a clean 24.04 install came from [Nothing9495](https://github.com/Nothing9495) in [#1](https://github.com/Arelius-D/ubuntu-24.04-hyperv-enhanced-session/pull/1); their [fork](https://github.com/Nothing9495/Ubuntu-24.04-Enhanced-Session-Setup-Script) is where any further work would be.
+
 An automated, idempotent script to get Hyper-V Enhanced Session (XRDP) working on Ubuntu 24.04. 
 
 ## The Problem

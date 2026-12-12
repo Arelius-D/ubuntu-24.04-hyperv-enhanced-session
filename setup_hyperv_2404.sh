@@ -155,7 +155,9 @@ if run_as_current_user gsettings list-schemas 2>/dev/null | grep -qx "$DOCK_SCHE
 fi
 
 GNOME_EXT_DIR="$CURRENT_HOME/.local/share/gnome-shell/extensions/xrdp-startup-frame@local"
-install -d "$GNOME_EXT_DIR"
+# Created as the user, so any missing parent (extensions/ itself on a fresh
+# install) belongs to the user and not to root.
+run_as_current_user mkdir -p "$GNOME_EXT_DIR"
 
 cat > "$GNOME_EXT_DIR/metadata.json" <<'JSON'
 {
